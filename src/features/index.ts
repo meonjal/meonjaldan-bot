@@ -1,7 +1,9 @@
 import type { App } from '@slack/bolt';
 import type { Config } from '../config';
+import { registerArchive } from './archive';
 import { registerCalendar } from './calendar';
 import { registerDeploy } from './deploy';
+import { registerMention } from './mention';
 import { type OtpService, registerOtp } from './otp';
 import { registerPing } from './ping';
 
@@ -20,5 +22,7 @@ export function registerFeatures(app: App, config: Config, version?: string): Fe
   registerDeploy(app, config, version);
   registerCalendar(app, config);
   const otp = registerOtp(app, config);
+  registerArchive(app, config);
+  registerMention(app, config);
   return { otp };
 }

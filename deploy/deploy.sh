@@ -15,6 +15,7 @@
 #   current → releases/<커밋>    launchd가 실행하는 버전
 #   previous → releases/<커밋>   직전 버전 (/deploy rollback 대상)
 #   .deploy/            요청·잠금·기록(history)
+#   .archive/slack.db   Slack 대화 보관 DB (봇이 만든다. 릴리스 밖이라 배포·되돌리기와 상관없이 유지)
 #   logs/deploy.log     배포 로그
 #
 # 배포 순서: GitHub main 확인 → CI 성공 확인 → 새 폴더에 빌드 → current 전환·재시작 → healthz로 새 버전 확인

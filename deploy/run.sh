@@ -15,4 +15,5 @@ if [ ! -f .env ]; then
   exit 1
 fi
 
-exec node --env-file=.env dist/index.js
+# node:sqlite(Slack 대화 보관)는 Node 22에서 "실험 기능" 경고를 띄운다. 동작에는 문제가 없어 경고만 끈다.
+exec node --env-file=.env --disable-warning=ExperimentalWarning dist/index.js

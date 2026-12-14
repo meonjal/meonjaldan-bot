@@ -13,3 +13,4 @@ previous
 .deploy/
 .slack-config-token
 .calendar/
+.archive/

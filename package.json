@@ -5,8 +5,9 @@
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "start": "node --env-file-if-exists=.env dist/index.js",
-    "dev": "tsc -p tsconfig.json && node --env-file-if-exists=.env dist/index.js",
+    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning dist/index.js",
+    "dev": "tsc -p tsconfig.json && node --env-file-if-exists=.env --disable-warning=ExperimentalWarning dist/index.js",
+    "archive": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning dist/archive/cli.js --once",
     "test": "vitest run --dir test",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
@@ -25,6 +26,6 @@
   },
   "private": true,
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   }
 }
