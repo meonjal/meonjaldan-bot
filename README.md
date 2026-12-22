@@ -326,7 +326,7 @@ Cloudflare Tunnel로 외부에 연결하므로 **공유기 포트를 열 필요�
 맥 미니 터미널에서 실행합니다. 코드 받기, 빌드, `.env` 만들기(Slack 값은 물어봄), launchd 등록, Cloudflare Tunnel 연결(확인 후, 설정 백업)까지 합니다. 업데이트할 때도 같은 명령을 다시 실행하면 됩니다.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/YAPP-Github/meonjaldan-bot/main/deploy/install-macmini.sh | zsh
+curl -fsSL https://raw.githubusercontent.com/meonjal/meonjaldan-bot/main/deploy/install-macmini.sh | zsh
 ```
 
 처음 설치하면 마지막에 **중계 API 키**를 한 번 보여 줍니다. 예약 작업 등 호출하는 쪽에 넣을 값입니다.

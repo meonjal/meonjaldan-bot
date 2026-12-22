@@ -26,7 +26,7 @@ const EnvSchema = z.object({
   GITHUB_REPO: z
     .string()
     .regex(/^[\w.-]+\/[\w.-]+$/, 'GITHUB_REPO는 owner/repo 형식이어야 합니다')
-    .default('YAPP-Github/meonjaldan-bot'),
+    .default('meonjal/meonjaldan-bot'),
   // /deploy 기록을 남길 채널 (이름 또는 ID). 어느 채널에서 /deploy를 입력해도 기록은 여기에 모인다.
   DEPLOY_CHANNEL: z.string().min(1).default('deploy'),
   // (선택) 노션 일정 DB. 둘 다 있어야 /calendar가 켜진다. 토큰은 Notion integration의 Internal secret.

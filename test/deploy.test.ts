@@ -15,7 +15,7 @@ import { readRevision } from '../src/version';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
-const REPO = 'YAPP-Github/meonjaldan-bot';
+const REPO = 'meonjal/meonjaldan-bot';
 const head = { sha: B, subject: '새 기능 <추가>', author: 'teammate' };
 
 const hasButton = (blocks: Record<string, unknown>[]) => blocks.some((b) => b.type === 'actions');

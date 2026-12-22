@@ -212,7 +212,7 @@ describe('POST /api/v1/otp/resolve', () => {
       rateLimitPerMin: 60,
       logLevel: 'error',
       appHome: '/tmp',
-      githubRepo: 'YAPP-Github/meonjaldan-bot',
+      githubRepo: 'meonjal/meonjaldan-bot',
       deployChannel: 'deploy',
       otp: {
         accounts: TEAM,

@@ -29,7 +29,7 @@ REL="$APP/releases"
 STATE="$APP/.deploy"
 LOG="$APP/logs/deploy.log"
 BOT_LABEL="dev.meonjaldan.bot"
-REPO_SLUG="${GITHUB_REPO:-YAPP-Github/meonjaldan-bot}"
+REPO_SLUG="${GITHUB_REPO:-meonjal/meonjaldan-bot}"
 SLACK_APP_ID="${SLACK_APP_ID:-A0CPCA1RU95}"
 KEEP_RELEASES=5
 mkdir -p "$REL" "$STATE" "$APP/logs"
