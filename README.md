@@ -12,6 +12,7 @@ Slack 무료 플랜의 앱 개수 제한 때문에, 기능마다 앱을 따로 �
 | 멘션 핑 (예시) | 봇을 멘션하고 `ping`이라고 쓰면 답합니다. Slack 이벤트를 켜야 동작합니다. |
 | 노션 일정 `/calendar` | 먼잘단 노션 `일정` DB를 Slack에서 봅니다. `CALENDAR_CHANNEL`을 정하면 월요일엔 이번 주 일정, 다른 날엔 내일 일정(D-1)을 자동으로 올립니다. |
 | Figma 라이브러리 게시 | Figma에서 라이브러리를 게시하면 지정한 Slack 채널에 파일 링크, 게시자, 게시 설명을 보냅니다. |
+| 공용 계정 인증 코드 `/otp` | 공용 이메일로 가입한 서비스(Google·GitHub·Notion 등)의 2단계 인증 코드를 본인에게만 보여 줍니다. `/otp 구글`, `/otp 깃허브 2fa`처럼 자유롭게 써도 되고, 애매하면 Orca verification 봇이 해석합니다. |
 | Slack에서 배포 `/deploy` | 먼잘단 봇의 main 최신 커밋을 맥 미니에 배포합니다. 워크스페이스 멤버 누구나, 어느 채널에서든 쓸 수 있고 기록은 항상 #deploy에 남습니다. |
 
 ```
@@ -156,6 +157,109 @@ DB 속성은 제목(title)과 날짜(`NOTION_DATE_PROPERTY`, 기본 `Date`)만 �
 4. 웹훅 생성 시 Figma가 보내는 `PING`의 응답이 200인지 확인한 뒤, 테스트 라이브러리를 게시해 Slack에서 확인합니다.
 
 Figma는 한 게시에서 컴포넌트, 스타일, 변수 변경을 각각 전송할 수 있습니다. 봇은 같은 파일·게시자·시각의 이벤트를 실행 중 한 시간 동안 하나로 처리합니다. Slack 전송에 실패하면 Figma가 다시 시도할 수 있도록 502를 반환합니다. [Figma 웹훅 API](https://developers.figma.com/docs/rest-api/webhooks-endpoints/#post-webhook)
+
+## 공용 계정 인증 코드 (`/otp`)
+
+팀 공용 이메일(예: `meonjaldan@gmail.com`) 하나로 Google·GitHub·Notion 같은 여러 서비스에 가입하면 서비스마다 2단계 인증(TOTP)이 따로 생깁니다.
+`/otp`는 그 코드를 Slack에서 바로 보여 줘서, 오너의 휴대폰·메일 인증을 기다리지 않아도 되게 합니다.
+
+| 입력 예 | 하는 일 |
+| --- | --- |
+| `/otp` | 계정이 하나면 그 코드, 여럿이면 **서비스별 버튼** (누르면 본인에게만 코드) |
+| `/otp 구글` · `/otp github` · `/otp 깃허브 2fa` | 서비스 이름(한국어·영어), 식별자로 |
+| `/otp 먼잘단 지메일 로그인 코드 줘` | 정해진 형식 없이 문장으로 써도 됩니다 |
+| `/otp meonjaldan@gmail.com` | 그 이메일의 서비스가 여럿이면 후보 버튼과 명령 예시 |
+| `/otp meonjaldan@gmail.com google` | 이메일 + 서비스 |
+
+- 답은 **본인에게만** 보입니다. "meonjaldan@gmail.com · Google 인증 코드"처럼 이메일과 서비스를 함께 보여 주고, 무엇으로 이해했는지도 한 줄 적습니다.
+  남은 유효 시간(초)을 보여 주고, 5초 이하로 남았으면 다음 코드도 함께 보여 줍니다.
+- 코드는 Google Authenticator 같은 인증 앱과 같은 방식(RFC 6238 TOTP: SHA1, 30초, 6자리)으로 맥 미니에서 계산합니다.
+  비밀키는 맥 미니 `.env`에만 있고, 코드와 비밀키는 어떤 로그에도 남기지 않습니다.
+- 쓸 수 있는 사람: `OTP_ALLOWED_USERS`에 적은 사람만. 비워 두면 워크스페이스 멤버 누구나(봇·게스트·다른 조직 제외).
+- `OTP_LOG_CHANNEL`을 정하면 누가·언제·어느 계정(식별자·이메일·서비스) 코드를 받았는지 남깁니다. 코드 값은 남기지 않습니다.
+  기록을 남길 수 없으면(채널이 없거나 비공개 채널에 봇이 없음) 코드를 주지 않습니다.
+
+### 입력 해석
+
+1. **규칙** (항상, 외부 호출 없음): 입력을 소문자로 바꾸고 Slack이 바꿔 보낸 이메일 링크(`<mailto:…|…>`)와 문장부호를 걷어 냅니다.
+   "코드·줘·로그인·otp·2fa·인증" 같은 말은 버리고, 남은 낱말을 각 계정의 식별자·이메일·서비스 이름·별칭과 맞춰 점수를 매깁니다.
+   흔한 서비스는 한국어·영어 이름이 내장돼 있습니다(구글/지메일/gmail, 깃허브/깃헙, 노션, 슬랙, 피그마 등, `src/otp/match.ts`).
+   점수가 가장 높은 계정이 하나면 바로 코드, 동점이면 후보 버튼, 하나도 안 맞으면 전체 목록 버튼을 보여 줍니다.
+2. **verification에게 넘기기** (선택, `OTP_RESOLVER_WEBHOOK_URL`을 정했을 때): 규칙으로 정하지 못한 입력은 같은 맥 미니의 Orca verification 봇에게 넘깁니다.
+
+```
+/otp 애매한 말 ─▶ 봇: 본인에게 "무슨 계정인지 알아보는 중이에요…"
+                 └─▶ 웹훅 POST (OTP_RESOLVER_WEBHOOK_URL) ─▶ verification이 해석
+verification ─▶ POST /api/v1/otp/resolve (Bearer OTP_RESOLVER_API_KEY)
+                 └─▶ 봇: 코드를 계산해 그 사람에게만 보냄 ("… (verification 해석)")
+웹훅 실패 → 바로 후보 버튼 · 5분 안에 답 없음 → 후보 버튼
+```
+
+웹훅 본문 (봇 → verification). 비밀키와 코드는 넣지 않습니다.
+
+```json
+{
+  "request_id": "q3V0m3n1c3l0ng-random-id",
+  "text": "<mailto:meonjaldan@gmail.com|meonjaldan@gmail.com> 로그인",
+  "user_id": "U01234567",
+  "user_name": "kim",
+  "accounts": [
+    { "id": "google", "account": "meonjaldan@gmail.com", "service": "Google", "aliases": [] },
+    { "id": "github", "account": "meonjaldan@gmail.com", "service": "GitHub", "aliases": [] }
+  ],
+  "rule_candidates": ["google", "github"],
+  "callback_url": "https://meonjaldan-bot.kkardy.dev/api/v1/otp/resolve"
+}
+```
+
+verification이 하는 일: `text`를 읽고 `accounts` 중 하나를 골라 `callback_url`에 답합니다(5분 안에, 한 번만).
+
+```bash
+curl -s "$CALLBACK_URL" -H "Authorization: Bearer $OTP_RESOLVER_API_KEY" -H "Content-Type: application/json" \
+  -d '{"request_id": "q3V0m3n1c3l0ng-random-id", "account_id": "github"}'
+# 못 고르겠으면: {"request_id": "...", "account_id": null, "message": "어느 서비스인지 골라 주세요"}  (message는 300자까지, 선택)
+```
+
+| 상태 | `error` | 뜻 |
+| --- | --- | --- |
+| 200 | | `{"ok": true}`. 코드는 사용자에게만 가고 이 응답에는 들어 있지 않습니다 |
+| 400 | `invalid_payload` / `unknown_account` | 형식 오류 / 목록에 없는 `account_id` (요청은 남아 있어 고쳐 보낼 수 있음) |
+| 401 | `unauthorized` | 키가 없거나 틀림 (중계 API 키로는 안 됩니다) |
+| 404 | `unknown_request` | 없거나, 이미 답했거나, 5분이 지난 `request_id` |
+| 429 | `rate_limited` | 키당 1분 요청 수(`RATE_LIMIT_PER_MIN`) 초과 |
+
+- 대기 중인 요청은 메모리에만 있어서 봇을 재시작하면 사라집니다. 그때는 다시 `/otp` 하면 됩니다.
+- verification이 실수로 다른 계정을 골라도 코드는 명령을 입력한 본인에게만 갑니다. 권한은 명령을 입력할 때 확인합니다.
+
+### 설정 (`.env`)
+
+```
+OTP_ACCOUNTS='{"google": {"account": "meonjaldan@gmail.com", "service": "Google", "secret": "abcd efgh ..."}, "github": {"account": "meonjaldan@gmail.com", "service": "GitHub", "secret": "..."}}'
+OTP_ALLOWED_USERS=U01234567,U07654321   # (선택) 비우면 워크스페이스 멤버 누구나
+OTP_LOG_CHANNEL=otp-log                  # (선택) 비공개 채널이면 채널 ID + 봇 초대
+OTP_RESOLVER_WEBHOOK_URL=                # (선택) verification 웹훅 주소
+OTP_RESOLVER_API_KEY=                    # (선택) verification이 resolve에 쓰는 키. openssl rand -hex 32. 웹훅 주소와 함께 넣기
+PUBLIC_URL=                              # (선택) 이 봇의 외부 주소. 비우면 https://meonjaldan-bot.kkardy.dev
+```
+
+- `OTP_ACCOUNTS`는 **작은따옴표로 감싼 한 줄 JSON**입니다. 키(식별자)는 공백 없는 짧은 이름(`google`, `github`)으로 씁니다.
+  - `secret`(필수): 서비스가 준 base32 키. 공백·소문자는 그대로 둬도 됩니다.
+  - `account`, `service`(선택): 화면에 보여 주고 `/otp` 입력과 맞출 때 씁니다.
+  - `aliases`(선택): 내장 이름 말고 더 쓰고 싶은 이름 목록. 예: `"aliases": ["회사메일"]`
+  - 예전 형식 `{"meonjaldan": "키"}`도 그대로 동작합니다. 두 형식을 섞어도 됩니다.
+
+### 새 서비스 MFA 추가하기 (계정 오너)
+
+1. 그 서비스의 2단계 인증 설정에서 인증 앱(TOTP)을 추가합니다. QR 코드 대신 **키 보기**를 누릅니다
+   (Google: 계정 > 보안 > 2단계 인증 > 인증 앱 > "스캔할 수 없나요?", GitHub: Settings > Password and authentication > Authenticator app > "setup key").
+   - 같은 키를 오너 휴대폰 인증 앱에도 등록해 두면 오너도 계속 코드를 볼 수 있습니다.
+2. 맥 미니 `~/meonjaldan-bot/.env`의 `OTP_ACCOUNTS`에 한 항목을 더합니다: `"github": {"account": "meonjaldan@gmail.com", "service": "GitHub", "secret": "<키>"}`
+3. 봇을 재시작합니다: `launchctl kickstart -k gui/$(id -u)/dev.meonjaldan.bot`
+   (새 커밋을 배포할 때는 `/deploy`도 재시작합니다.) `.env`가 잘못되면 봇이 시작하지 않고 `logs/err.log`에 이유가 남습니다(비밀키는 적지 않음).
+4. Slack에서 `/otp github`로 받은 코드를 서비스의 등록 화면에 입력해 마칩니다.
+
+- 비밀키를 가진 사람은 누구나 코드를 만들 수 있습니다. 비밀키를 Slack·PR·노션 등에 붙여 넣지 않습니다.
+- 비밀키가 샜다고 의심되면 그 서비스에서 인증 앱을 다시 등록해 새 키를 받고 `.env`를 바꾼 뒤 재시작합니다.
 
 ## 기능 추가하기 (팀원용)
 

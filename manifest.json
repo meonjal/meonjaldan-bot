@@ -28,6 +28,13 @@
         "description": "먼잘단 노션 일정 보기",
         "usage_hint": "[week | month]",
         "should_escape": false
+      },
+      {
+        "command": "/otp",
+        "url": "https://meonjaldan-bot.kkardy.dev/slack/events",
+        "description": "공용 계정 서비스별 2단계 인증 코드 받기 (본인에게만 보임)",
+        "usage_hint": "[서비스·이메일, 예: 구글 / 깃허브 2fa]",
+        "should_escape": false
       }
     ]
   },
