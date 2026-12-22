@@ -219,6 +219,7 @@ describe('POST /api/v1/otp/resolve', () => {
         allowedUsers: [],
         resolver: { webhookUrl: HOOK, apiKeys: [KEY], callbackUrl: CALLBACK },
       },
+      mention: {},
     } as Config;
     const { http: server } = buildServer(config);
     const post = (key: string) =>

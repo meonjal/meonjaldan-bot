@@ -56,8 +56,9 @@ command -v git >/dev/null || die "git이 없습니다. xcode-select --install �
 if ! command -v node >/dev/null; then
   die "node가 없습니다. brew install node@22 (또는 nvm install 22) 후 다시 실행하세요."
 fi
-NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
-[ "$NODE_MAJOR" -ge 22 ] || die "Node.js 22 이상이 필요합니다 (지금 $(node -v))."
+# Slack 대화 보관이 쓰는 node:sqlite는 22.13부터 별도 옵션 없이 쓸 수 있다.
+node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=13)?0:1)' ||
+  die "Node.js 22.13 이상이 필요합니다 (지금 $(node -v)). brew upgrade node@22 (또는 nvm install 22) 후 다시 실행하세요."
 ok "node $(node -v), git 확인"
 
 # ---------------------------------------------------------------- 1. 코드

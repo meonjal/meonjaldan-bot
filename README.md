@@ -14,6 +14,8 @@ Slack 무료 플랜의 앱 개수 제한 때문에, 기능마다 앱을 따로 �
 | Figma 라이브러리 게시 | Figma에서 라이브러리를 게시하면 지정한 Slack 채널에 파일 링크, 게시자, 게시 설명을 보냅니다. |
 | 공용 계정 인증 코드 `/otp` | 공용 이메일로 가입한 서비스(Google·GitHub·Notion 등)의 2단계 인증 코드를 본인에게만 보여 줍니다. `/otp 구글`, `/otp 깃허브 2fa`처럼 자유롭게 써도 되고, 애매하면 Orca verification 봇이 해석합니다. |
 | Slack에서 배포 `/deploy` | 먼잘단 봇의 main 최신 커밋을 맥 미니에 배포합니다. 워크스페이스 멤버 누구나, 어느 채널에서든 쓸 수 있고 기록은 항상 #deploy에 남습니다. |
+| Slack 대화 보관 | 공개 채널 대화를 맥 미니의 SQLite 파일(`.archive/slack.db`)에 모읍니다. 매일 새벽 동기화 + 실시간 보강. AI 봇(slack-parser)이 Slack 내용을 근거로 답할 때 읽습니다. |
+| 멘션 → slack-parser | 봇을 멘션하면 `MENTION_WEBHOOK_URL`로 멘션 내용을 넘겨 slack-parser를 깨웁니다. 답은 slack-parser가 중계 API로 그 스레드에 답니다. |
 
 ```
 예약 작업(Claude 등) ──HTTPS + API 키──▶ Cloudflare Tunnel ──▶ 맥 미니 localhost:4736 ──▶ Slack
@@ -21,7 +23,7 @@ Slack 이벤트·명령   ──HTTPS + Slack 서명──▶      〃          
 Slack /deploy        ──▶ 맥 미니 배포 작업 ──▶ GitHub main 빌드·전환 (+ manifest.json을 Slack 앱 설정에 반영)
 ```
 
-- 언어: TypeScript (Node.js 22+)
+- 언어: TypeScript (Node.js 22.13+, 대화 보관에 내장 `node:sqlite` 사용)
 - Slack 프레임워크: [Bolt for JavaScript](https://docs.slack.dev/tools/bolt-js/) (Slack 공식)
 
 ## 중계 API
@@ -110,6 +112,7 @@ curl -s https://meonjaldan-bot.kkardy.dev/api/v1/messages \
   previous → releases/...   /deploy rollback 대상
   .deploy/                  요청·잠금·배포 기록(history)
   .calendar/sent.json       일정 자동 공지 보낸 기록
+  .archive/slack.db         Slack 대화 보관 DB (권한 600, 릴리스 밖이라 배포·되돌리기와 상관없이 유지)
   .slack-config-token       (선택) manifest 자동 반영용 앱 설정 refresh token
   logs/                     out.log, err.log, deploy.log
 ```
@@ -261,6 +264,104 @@ PUBLIC_URL=                              # (선택) 이 봇의 외부 주소. �
 - 비밀키를 가진 사람은 누구나 코드를 만들 수 있습니다. 비밀키를 Slack·PR·노션 등에 붙여 넣지 않습니다.
 - 비밀키가 샜다고 의심되면 그 서비스에서 인증 앱을 다시 등록해 새 키를 받고 `.env`를 바꾼 뒤 재시작합니다.
 
+## Slack 대화 보관 (`.archive/slack.db`)
+
+공개 채널 대화를 맥 미니의 SQLite 파일 하나에 모읍니다. 따로 띄우는 서버는 없고, 다른 프로그램(slack-parser 등)은
+`sqlite3` 명령으로 같은 파일을 **읽기만** 하면 됩니다.
+
+- 위치: `~/meonjaldan-bot/.archive/slack.db` (`ARCHIVE_DB_PATH`로 바꿀 수 있음). `releases/` 밖이라 `/deploy`해도 그대로입니다.
+- **매일 동기화 (정본)**: `ARCHIVE_HOUR`시(KST, 기본 4시). 그 시각에 봇이 꺼져 있었다면 그날 안에 켜졌을 때 합니다.
+  1. 사용자 목록(`users.list`)과 공개 채널 목록(`conversations.list`)을 갱신합니다. 보관된 채널은 목록에만 남기고 받지 않습니다.
+  2. 봇이 없는 공개 채널은 들어갑니다(`ARCHIVE_AUTO_JOIN`, 기본 켜짐). 채널에 "참여했습니다" 표시가 남습니다.
+  3. 채널 글(`conversations.history`): 처음에는 가능한 전체 기록, 다음부터는 마지막으로 받은 글 이후 + 최근 `ARCHIVE_THREAD_DAYS`일(기본 30일)을 다시 받습니다.
+     다시 받은 구간에서 사라진 글은 Slack에서 지운 글로 보고 삭제 표시합니다.
+  4. 답글이 있는 스레드(`conversations.replies`): 새 답글이 생긴 스레드(부모 글이 오래됐어도)와 최근 N일 안의 스레드를 다시 받습니다.
+  - Slack rate limit(429)은 `Retry-After`만큼 기다렸다 다시 합니다. 한 채널이 실패해도 다음 채널로 넘어가고, 그 채널은 다음 실행 때 같은 위치부터 다시 받습니다.
+  - 봇의 다른 기능(메시지 올리기 등)과 Slack 요청 큐를 나눠 써서, 동기화가 rate limit에 걸려도 다른 기능은 멈추지 않습니다.
+- **실시간 보강**: `message.channels` 이벤트로 봇이 들어가 있는 채널의 새 글·수정·삭제를 바로 반영합니다.
+- **지운 글**: 줄은 남기되(`deleted = 1`) 본문과 원본 JSON은 지웁니다. 실수로 올렸다 지운 내용이 보관소에 남지 않게 하려는 것입니다.
+- 비공개 채널과 DM은 권한(`groups:history` 등)이 없어서 받지 않습니다.
+- 수동 실행 (맥 미니):
+  ```bash
+  cd ~/meonjaldan-bot/current && npm run archive                       # 지금 한 번
+  cd ~/meonjaldan-bot/current && npm run archive -- --channel general  # 이 채널만
+  ```
+  끝나면 `동기화 끝 (12초) 채널 7개(...), 메시지 저장 403건(새 글 364), 스레드 35개, ...` 같은 요약을 출력합니다.
+  봇의 매일 동기화와 겹치면 잠금 때문에 바로 끝납니다. 봇 쪽 로그는 `logs/out.log`의 `archive:` 줄입니다.
+
+### 표
+
+| 표 | 내용 |
+| --- | --- |
+| `messages` | 메시지 하나가 한 줄. `(channel_id, ts)`가 고유. `thread_ts`(스레드 답글이면 부모 ts), `user_id`, `bot_id`, `username`, `text`, `subtype`, `reply_count`, `latest_reply`, `edited_ts`, `deleted`, `posted_at`(unix 초), `permalink`, `raw`(Slack 원본 JSON) |
+| `messages_fts` | `messages.text` 전문 검색(FTS5 `trigram`). 트리거로 자동 동기화. `rowid` = `messages.id` |
+| `messages_view` | 읽기용 뷰. `channel_name`, `user_name`(표시 이름 → 실명 → 아이디), `posted_at_kst`(`YYYY-MM-DD HH:MM:SS`)를 붙임 |
+| `channels` | `id`, `name`, `is_archived`, `is_member`, `topic`, `purpose` |
+| `users` | `id`, `name`, `real_name`, `display_name`, `is_bot`, `deleted` |
+| `sync_state` | 채널별 `last_ts`(마지막으로 받은 글), `last_synced_at` |
+| `meta` | `team_url`, `daily_last_run`(마지막 매일 동기화 날짜) |
+
+### 검색 예시 (`sqlite3`)
+
+```bash
+DB=~/meonjaldan-bot/.archive/slack.db
+Q() { sqlite3 -readonly -cmd ".timeout 5000" -header -column "$DB" "$1"; }
+
+# 1) 본문 검색 (3글자 이상은 FTS, 큰따옴표로 감싸면 구절 검색)
+Q "SELECT v.channel_name, v.posted_at_kst, v.user_name, v.text, v.permalink
+   FROM messages_fts f JOIN messages_view v ON v.id = f.rowid
+   WHERE messages_fts MATCH '\"회의록\"' AND v.deleted = 0
+   ORDER BY v.ts DESC LIMIT 20;"
+
+# 1-1) 2글자 이하 단어는 trigram이 못 찾으니 LIKE
+Q "SELECT channel_name, posted_at_kst, user_name, text FROM messages_view
+   WHERE text LIKE '%회의%' AND deleted = 0 ORDER BY ts DESC LIMIT 20;"
+
+# 2) 채널·기간 필터 (KST)
+Q "SELECT posted_at_kst, user_name, text, reply_count, permalink FROM messages_view
+   WHERE channel_name = 'general' AND deleted = 0
+     AND posted_at_kst BETWEEN '2026-12-01' AND '2026-12-08'
+     AND (thread_ts IS NULL OR thread_ts = ts)       -- 스레드 답글 빼고 채널 글만
+   ORDER BY ts;"
+
+# 3) 스레드 전체 (부모 + 답글). 채널 ID와 부모 ts로
+Q "SELECT posted_at_kst, user_name, text FROM messages_view
+   WHERE channel_id = 'C0123456789' AND (ts = '1765000000.000100' OR thread_ts = '1765000000.000100')
+     AND deleted = 0
+   ORDER BY ts;"
+```
+
+- `text`는 Slack 형식 그대로라 멘션은 `<@U…>`, 채널은 `<#C…|이름>`, 링크는 `<URL|글자>`로 들어 있습니다. 사람 이름은 `users`에서 찾습니다.
+- 버튼·카드만 있는 메시지는 `text`가 대체 문구일 수 있습니다. 자세한 내용은 `raw`(JSON)의 `blocks`·`attachments`·`files`에 있습니다.
+
+## 멘션 → slack-parser
+
+봇을 멘션하면(`@meonjaldan-bot 지난주 회의 정리해 줘`) 맥 미니 `.env`의 `MENTION_WEBHOOK_URL`로 아래 JSON을 POST합니다.
+답은 slack-parser가 중계 API(`POST /api/v1/messages`)에 `channel`과 `thread_ts`를 넣어 그 스레드에 올립니다. 이 봇은 AI를 부르지 않습니다.
+
+```json
+{
+  "channel": "C0123456789",
+  "channel_name": "general",
+  "ts": "1765000000.000200",
+  "thread_ts": "1765000000.000100",
+  "user": "U0123456789",
+  "user_name": "김먼잘",
+  "text": "지난주 회의 정리해 줘",
+  "raw_text": "<@U0BOT> 지난주 회의 정리해 줘",
+  "permalink": "https://….slack.com/archives/C0123456789/p1765000000000200?thread_ts=…",
+  "team": "T0123456789",
+  "event_id": "Ev0123456789"
+}
+```
+
+- `thread_ts`: 답을 달 스레드. 스레드 안에서 멘션했으면 그 부모 ts, 아니면 멘션한 메시지 ts 자체입니다.
+- `text`는 봇 멘션을 뺀 본문, `raw_text`는 원문입니다. 이름·permalink를 못 구하면 그 필드는 빠집니다.
+- 받았다는 표시로 원 메시지에 `:eyes:` 리액션을 답니다(`MENTION_ACK_REACTION`, 비우면 끔).
+- `ping` 멘션은 기존 ping이 답하므로 넘기지 않습니다. 봇 자신의 글, Slack이 같은 이벤트를 다시 보낸 것도 넘기지 않습니다.
+- 5초 안에 응답이 없거나 실패하면 `logs/out.log`에 `mention:` 로그만 남깁니다. 주소는 로그에 남기지 않습니다.
+- `MENTION_WEBHOOK_URL`이 없으면 아무것도 하지 않습니다.
+
 ## 기능 추가하기 (팀원용)
 
 코드를 main에 머지한 뒤 Slack에서 `/deploy` 하면 바로 쓸 수 있습니다.
@@ -367,6 +468,8 @@ curl https://meonjaldan-bot.kkardy.dev/healthz
 - 중계 API는 **API 키**(32자 이상, 고정 시간 비교)가 맞을 때만 받습니다. 호출하는 곳마다 키를 따로 주면 하나만 폐기하기 쉽습니다.
 - 중계 API는 **모든 공개 채널**에 올릴 수 있습니다(팀 결정: 단순하게 풀어 둠). 그래서 키가 새면 어느 공개 채널에든 글을 쓸 수 있으니 키 관리에 주의합니다.
 - 키당 **1분 요청 수 제한**이 있어 도배를 막습니다.
+- `MENTION_WEBHOOK_URL`도 비밀값입니다(주소만 알면 slack-parser를 깨울 수 있음). `.env`에만 둡니다.
+- Slack 대화 보관 DB(`.archive/slack.db`)는 맥 미니 계정만 읽을 수 있게(권한 600) 만듭니다. 파일을 밖으로 복사하지 않습니다.
 - `/slack/events`는 Bolt가 **Slack 서명**을 검증합니다.
 - 키가 샜다고 의심되면: `.env`에서 그 키를 지우고 재시작 → 호출하는 쪽에 새 키 전달.
   Slack 토큰이 샜다면 Slack 앱 설정에서 **Revoke Tokens** 후 재설치.

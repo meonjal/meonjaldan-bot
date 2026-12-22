@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { z } from 'zod';
 import { base32Decode } from './otp/totp';
 
@@ -52,6 +53,20 @@ const EnvSchema = z.object({
   OTP_RESOLVER_API_KEY: z.string().optional(),
   // (선택) 이 서버의 외부 주소. 웹훅에 돌려줄 주소(callback_url)를 만들 때 쓴다. 기본 DEFAULT_PUBLIC_URL
   PUBLIC_URL: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]).default(''),
+  // Slack 대화 보관 (SQLite). false면 매일 동기화와 실시간 저장을 끈다.
+  ARCHIVE_ENABLED: z.string().optional(),
+  // 보관 DB 파일. 기본 MEONJALDAN_HOME/.archive/slack.db (릴리스 밖이라 /deploy해도 유지)
+  ARCHIVE_DB_PATH: z.string().optional(),
+  // 매일 동기화 시각 (KST, 0~23시)
+  ARCHIVE_HOUR: z.coerce.number().int().min(0).max(23).default(4),
+  // 봇이 없는 공개 채널에 자동으로 들어가서 받을지
+  ARCHIVE_AUTO_JOIN: z.string().optional(),
+  // 최근 며칠 안의 글·스레드를 매번 다시 확인할지 (새 답글·수정·삭제 반영)
+  ARCHIVE_THREAD_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  // (선택) 봇을 멘션하면 이 주소로 POST(JSON)한다. 비밀값으로 다룬다(로그에 남기지 않음).
+  MENTION_WEBHOOK_URL: z.string().optional(),
+  // 멘션을 넘겼다는 표시로 원 메시지에 달 리액션 이름. 비우거나 false면 달지 않는다.
+  MENTION_ACK_REACTION: z.string().optional(),
 });
 
 export interface Config {
@@ -77,6 +92,61 @@ export interface Config {
   };
   /** OTP_ACCOUNTS에 계정이 하나 이상 있을 때만 채운다 */
   otp?: OtpConfig;
+  /** ARCHIVE_ENABLED=false면 undefined */
+  archive?: ArchiveConfig;
+  mention: MentionConfig;
+}
+
+export interface ArchiveConfig {
+  dbPath: string;
+  hour: number;
+  autoJoin: boolean;
+  threadDays: number;
+}
+
+export interface MentionConfig {
+  /** 비밀값. 로그에 남기지 않는다. 없으면 멘션 전달을 끈다 */
+  webhookUrl?: string;
+  /** 받았다는 표시 리액션 (콜론 없이, 예: eyes). 없으면 달지 않는다 */
+  ackReaction?: string;
+}
+
+/** true/false 환경 변수. 비어 있으면 기본값 */
+export function parseFlag(raw: string | undefined, envName: string, def: boolean): boolean {
+  const v = (raw ?? '').trim().toLowerCase();
+  if (v === '') return def;
+  if (['true', '1', 'yes', 'on'].includes(v)) return true;
+  if (['false', '0', 'no', 'off'].includes(v)) return false;
+  throw new Error(`${envName}는 true 또는 false여야 합니다`);
+}
+
+/** MENTION_WEBHOOK_URL 확인. 오류 메시지에 주소(비밀값)를 넣지 않는다. */
+export function parseWebhookUrl(raw: string | undefined): string | undefined {
+  const v = (raw ?? '').trim();
+  if (!v) return undefined;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    throw new Error('MENTION_WEBHOOK_URL이 올바른 주소가 아닙니다');
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('MENTION_WEBHOOK_URL은 http(s) 주소여야 합니다');
+  return v;
+}
+
+export function parseReaction(raw: string | undefined): string | undefined {
+  const v = (raw ?? 'eyes').trim().replace(/^:|:$/g, '');
+  if (v === '' || ['false', 'off', 'no', '0'].includes(v.toLowerCase())) return undefined;
+  if (!/^[a-z0-9_+'-]+$/.test(v)) throw new Error('MENTION_ACK_REACTION은 이모지 이름이어야 합니다 (예: eyes)');
+  return v;
+}
+
+/**
+ * MEONJALDAN_HOME이 없을 때의 설치 경로. 맥 미니에서 `cd ~/meonjaldan-bot/current && npm run archive`처럼
+ * 릴리스 폴더(releases/<커밋>) 안에서 실행하면 그 두 단계 위를 쓴다. 그래야 .archive·.calendar가 릴리스 밖에 남는다.
+ */
+export function defaultHome(cwd: string = process.cwd()): string {
+  return path.basename(path.dirname(cwd)) === 'releases' ? path.dirname(path.dirname(cwd)) : cwd;
 }
 
 export interface OtpAccount {
@@ -258,6 +328,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       throw new Error('FIGMA_SLACK_WEBHOOK_URL에 Slack Incoming Webhook URL을 넣어야 합니다');
     }
   }
+  const appHome = e.MEONJALDAN_HOME ?? defaultHome();
   return {
     slackBotToken: e.SLACK_BOT_TOKEN,
     slackSigningSecret: e.SLACK_SIGNING_SECRET,
@@ -267,7 +338,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host: e.HOST,
     rateLimitPerMin: e.RATE_LIMIT_PER_MIN,
     logLevel: e.LOG_LEVEL,
-    appHome: e.MEONJALDAN_HOME ?? process.cwd(),
+    appHome,
     githubRepo: e.GITHUB_REPO,
     deployChannel: e.DEPLOY_CHANNEL,
     figma: passcode ? { passcode, slackWebhookUrl } : undefined,
@@ -282,6 +353,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
           }
         : undefined,
     otp: otpConfig(e),
+    archive: parseFlag(e.ARCHIVE_ENABLED, 'ARCHIVE_ENABLED', true)
+      ? {
+          dbPath: path.resolve(appHome, e.ARCHIVE_DB_PATH?.trim() || path.join('.archive', 'slack.db')),
+          hour: e.ARCHIVE_HOUR,
+          autoJoin: parseFlag(e.ARCHIVE_AUTO_JOIN, 'ARCHIVE_AUTO_JOIN', true),
+          threadDays: e.ARCHIVE_THREAD_DAYS,
+        }
+      : undefined,
+    mention: {
+      webhookUrl: parseWebhookUrl(e.MENTION_WEBHOOK_URL),
+      ackReaction: parseReaction(e.MENTION_ACK_REACTION),
+    },
   };
 }
 
