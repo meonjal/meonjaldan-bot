@@ -2,6 +2,7 @@ import express from 'express';
 import { App, ExpressReceiver, LogLevel } from '@slack/bolt';
 import type { Config } from './config';
 import { registerFeatures } from './features';
+import { figmaRouter } from './figma';
 import { readRevision } from './version';
 import { type Poster, slackChannelLookup, slackPoster } from './relay/poster';
 import { relayRouter } from './relay/router';
@@ -20,9 +21,10 @@ export interface BuiltServer {
 }
 
 /**
- * Express 앱 하나에 두 가지를 붙인다.
+ * Express 앱 하나에 Slack, 외부 중계 API, Figma 웹훅을 붙인다.
  *  - /slack/events : Slack이 보내는 이벤트·명령 (Bolt가 서명을 검증)
  *  - /api/v1/*     : 예약 작업 등 외부에서 내용을 보내면 Slack에 올려 주는 중계 API (API 키 검증)
+ *  - /webhooks/figma : Figma 라이브러리 게시 알림 (Figma passcode 검증)
  */
 export function buildServer(
   config: Config,
@@ -52,6 +54,10 @@ export function buildServer(
   http.get('/healthz', (_req, res) => {
     res.json(version ? { ok: true, version } : { ok: true });
   });
+
+  if (config.figma) {
+    http.use('/webhooks/figma', figmaRouter(config.figma, (message) => app.logger.error(message)));
+  }
 
   http.use(
     '/api/v1',

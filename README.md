@@ -11,6 +11,7 @@ Slack 무료 플랜의 앱 개수 제한 때문에, 기능마다 앱을 따로 �
 | 보내는 이름·아이콘 바꾸기 | 요청마다 `persona`로 "아이디어 뱅크 💡"처럼 다른 이름으로 올릴 수 있습니다. |
 | 멘션 핑 (예시) | 봇을 멘션하고 `ping`이라고 쓰면 답합니다. Slack 이벤트를 켜야 동작합니다. |
 | 노션 일정 `/calendar` | 먼잘단 노션 `일정` DB를 Slack에서 봅니다. `CALENDAR_CHANNEL`을 정하면 월요일엔 이번 주 일정, 다른 날엔 내일 일정(D-1)을 자동으로 올립니다. |
+| Figma 라이브러리 게시 | Figma에서 라이브러리를 게시하면 지정한 Slack 채널에 파일 링크, 게시자, 게시 설명을 보냅니다. |
 | Slack에서 배포 `/deploy` | 먼잘단 봇의 main 최신 커밋을 맥 미니에 배포합니다. 워크스페이스 멤버 누구나, 어느 채널에서든 쓸 수 있고 기록은 항상 #deploy에 남습니다. |
 
 ```
@@ -135,6 +136,26 @@ curl -s https://meonjaldan-bot.kkardy.dev/api/v1/messages \
 4. `.env`에 `NOTION_CALENDAR_ID`(DB 링크나 ID)와 `CALENDAR_CHANNEL`(선택)을 넣고 재시작하거나 `/deploy` 합니다.
 
 DB 속성은 제목(title)과 날짜(`NOTION_DATE_PROPERTY`, 기본 `Date`)만 쓰고, 다중 선택(`Tags`)이 있으면 태그로 함께 보여 줍니다.
+
+## Figma 라이브러리 게시 알림
+
+1. Slack 앱 설정의 **Incoming Webhooks**에서 알림을 받을 채널을 선택해 웹훅을 만들고, 맥 미니 `~/meonjaldan-bot/.env`의 `FIGMA_SLACK_WEBHOOK_URL`에 URL을 저장합니다. Slack 앱 manifest로 설정을 관리한다면 Incoming Webhooks를 켠 설정도 manifest에 반영합니다.
+2. `openssl rand -hex 32`로 만든 값을 같은 파일의 `FIGMA_WEBHOOK_PASSCODE`에 저장합니다. 변경이 포함된 버전으로 봇을 배포합니다.
+3. Figma REST API의 `POST https://api.figma.com/v2/webhooks`로 아래 내용을 등록합니다. 대상 파일에 접근할 수 있는 `webhooks:write` 권한의 Figma 토큰을 사용합니다. Personal Access Token은 `X-Figma-Token` 헤더에 넣습니다.
+
+   ```json
+   {
+     "event_type": "LIBRARY_PUBLISH",
+     "context": "file",
+     "context_id": "Figma 파일 URL의 /design/ 뒤 파일 키",
+     "endpoint": "https://meonjaldan-bot.kkardy.dev/webhooks/figma",
+     "passcode": "FIGMA_WEBHOOK_PASSCODE와 같은 값"
+   }
+   ```
+
+4. 웹훅 생성 시 Figma가 보내는 `PING`의 응답이 200인지 확인한 뒤, 테스트 라이브러리를 게시해 Slack에서 확인합니다.
+
+Figma는 한 게시에서 컴포넌트, 스타일, 변수 변경을 각각 전송할 수 있습니다. 봇은 같은 파일·게시자·시각의 이벤트를 실행 중 한 시간 동안 하나로 처리합니다. Slack 전송에 실패하면 Figma가 다시 시도할 수 있도록 502를 반환합니다. [Figma 웹훅 API](https://developers.figma.com/docs/rest-api/webhooks-endpoints/#post-webhook)
 
 ## 기능 추가하기 (팀원용)
 

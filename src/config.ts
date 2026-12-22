@@ -34,6 +34,8 @@ const EnvSchema = z.object({
   CALENDAR_CHANNEL: z.string().optional(),
   // 자동 공지 시각 (KST, 0~23시)
   CALENDAR_NOTIFY_HOUR: z.coerce.number().int().min(0).max(23).default(9),
+  FIGMA_WEBHOOK_PASSCODE: z.string().trim().max(100).default(''),
+  FIGMA_SLACK_WEBHOOK_URL: z.string().trim().default(''),
 });
 
 export interface Config {
@@ -48,6 +50,7 @@ export interface Config {
   appHome: string;
   githubRepo: string;
   deployChannel: string;
+  figma?: { passcode: string; slackWebhookUrl: string };
   /** NOTION_TOKEN과 NOTION_CALENDAR_ID가 모두 있을 때만 채운다 */
   calendar?: {
     notionToken: string;
@@ -108,6 +111,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`환경 변수 설정 오류:\n${msg}`);
   }
   const e = parsed.data;
+  const passcode = e.FIGMA_WEBHOOK_PASSCODE;
+  const slackWebhookUrl = e.FIGMA_SLACK_WEBHOOK_URL;
+  if (passcode || slackWebhookUrl) {
+    if (passcode.length < 32) {
+      throw new Error('FIGMA_WEBHOOK_PASSCODE는 32~100자여야 합니다');
+    }
+    if (!/^https:\/\/hooks\.slack(?:-gov)?\.com\/services\/(?:[\w-]+\/){2}[\w-]+$/.test(slackWebhookUrl)) {
+      throw new Error('FIGMA_SLACK_WEBHOOK_URL에 Slack Incoming Webhook URL을 넣어야 합니다');
+    }
+  }
   return {
     slackBotToken: e.SLACK_BOT_TOKEN,
     slackSigningSecret: e.SLACK_SIGNING_SECRET,
@@ -120,6 +133,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appHome: e.MEONJALDAN_HOME ?? process.cwd(),
     githubRepo: e.GITHUB_REPO,
     deployChannel: e.DEPLOY_CHANNEL,
+    figma: passcode ? { passcode, slackWebhookUrl } : undefined,
     calendar:
       e.NOTION_TOKEN && e.NOTION_CALENDAR_ID
         ? {
