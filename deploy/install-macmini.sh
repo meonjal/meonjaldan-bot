@@ -1,7 +1,7 @@
 #!/bin/zsh
 # meonjaldan-bot 맥 미니 설치·업데이트 스크립트
 #
-#   curl -fsSL https://raw.githubusercontent.com/YAPP-Github/meonjaldan-bot/main/deploy/install-macmini.sh | zsh
+#   curl -fsSL https://raw.githubusercontent.com/meonjal/meonjaldan-bot/main/deploy/install-macmini.sh | zsh
 #
 # 하는 일
 #   1. 코드 받기(처음) 또는 최신으로 받기(이미 있으면)
@@ -14,7 +14,7 @@
 
 set -eu -o pipefail
 
-REPO_URL="${MEONJALDAN_REPO_URL:-https://github.com/YAPP-Github/meonjaldan-bot.git}"
+REPO_URL="${MEONJALDAN_REPO_URL:-https://github.com/meonjal/meonjaldan-bot.git}"
 REPO_DIR="${MEONJALDAN_DIR:-$HOME/meonjaldan-bot}"
 LABEL="dev.meonjaldan.bot"
 DEPLOY_LABEL="dev.meonjaldan.deploy"

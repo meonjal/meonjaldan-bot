@@ -2,6 +2,7 @@ import type { App } from '@slack/bolt';
 import type { Config } from '../config';
 import { registerCalendar } from './calendar';
 import { registerDeploy } from './deploy';
+import { type OtpService, registerOtp } from './otp';
 import { registerPing } from './ping';
 
 /**
@@ -9,8 +10,15 @@ import { registerPing } from './ping';
  * 새 기능은 features/ 아래 파일 하나로 만들고 이 목록에 한 줄 추가한다.
  * Slack 앱 설정(manifest.json)에도 해당 명령·이벤트를 추가해야 실제로 들어온다.
  */
-export function registerFeatures(app: App, config: Config, version?: string): void {
+export interface Features {
+  /** POST /api/v1/otp/resolve 처리기 (server.ts가 HTTP에 붙인다) */
+  otp: OtpService;
+}
+
+export function registerFeatures(app: App, config: Config, version?: string): Features {
   registerPing(app);
   registerDeploy(app, config, version);
   registerCalendar(app, config);
+  const otp = registerOtp(app, config);
+  return { otp };
 }
